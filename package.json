@@ -7,7 +7,8 @@
     "start": "electron .",
     "build:css": "tailwindcss -i ./src/styles/input.css -o ./src/styles/output.css",
     "watch:css": "tailwindcss -i ./src/styles/input.css -o ./src/styles/output.css --watch",
-    "build:win": "electron-builder --win --x64"
+    "build:win": "electron-builder --win --x64",
+    "build:mac": "electron-builder --mac"
   },
   "build": {
     "appId": "com.solopt.suite",
@@ -19,6 +20,19 @@
       "target": "nsis",
       "icon": "assets/icon.ico",
       "artifactName": "SoloPT Setup ${version}.${ext}"
+    },
+    "mac": {
+      "category": "public.app-category.medical",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.icns"
     },
     "nsis": {
       "oneClick": false,
