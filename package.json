@@ -23,16 +23,10 @@
     },
     "mac": {
       "category": "public.app-category.medical",
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "x64",
-            "arm64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.icns"
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}",
+      "target": ["dmg"],
+      "icon": "assets/icon.icns",
+      "identity": null
     },
     "nsis": {
       "oneClick": false,
