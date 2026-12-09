@@ -225,10 +225,12 @@ db.transaction(() => {
       id                      INTEGER PRIMARY KEY DEFAULT 1,
       eula_accepted           INTEGER DEFAULT 0,
       eula_accepted_timestamp TEXT,
-      eula_signee             TEXT
+      eula_signee             TEXT,
+      eula_reg_number         TEXT
     );
   `);
 
+  try { db.exec(`ALTER TABLE settings ADD COLUMN eula_reg_number TEXT;`); } catch (_) {}
   try { db.exec(`INSERT OR IGNORE INTO settings (id, eula_accepted) VALUES (1, 0);`); } catch (_) {}
 
   // -- Clinic Settings Branding & Columns migration -------------------------
@@ -1744,41 +1746,287 @@ try {
 const eula = {
   getStatus() {
     try {
-      const row = db.prepare('SELECT eula_accepted, eula_accepted_timestamp, eula_signee FROM settings WHERE id = 1').get();
+      const row = db.prepare('SELECT eula_accepted, eula_accepted_timestamp, eula_signee, eula_reg_number FROM settings WHERE id = 1').get();
       return {
         accepted: row ? Boolean(row.eula_accepted) : false,
         timestamp: row ? row.eula_accepted_timestamp : null,
-        signee: row ? row.eula_signee : null
+        signee: row ? row.eula_signee : null,
+        regNumber: row ? row.eula_reg_number : null
       };
     } catch (_) {
-      return { accepted: false, timestamp: null, signee: null };
+      return { accepted: false, timestamp: null, signee: null, regNumber: null };
     }
   },
-  accept(signee) {
+  accept(payload) {
     const timestamp = new Date().toISOString();
-    const cleanSignee = (signee || 'Licensed Clinician').trim();
+    const isObj = payload && typeof payload === 'object';
+    const rawSignee = isObj ? payload.signee : payload;
+    const rawReg = isObj ? (payload.regNumber || '') : '';
+    const cleanSignee = (rawSignee || 'Licensed Clinician').trim();
+    const cleanReg = String(rawReg).trim() || null;
+
     db.prepare(`
-      INSERT INTO settings (id, eula_accepted, eula_accepted_timestamp, eula_signee)
-      VALUES (1, 1, @timestamp, @signee)
+      INSERT INTO settings (id, eula_accepted, eula_accepted_timestamp, eula_signee, eula_reg_number)
+      VALUES (1, 1, @timestamp, @signee, @regNumber)
       ON CONFLICT(id) DO UPDATE SET
         eula_accepted = 1,
         eula_accepted_timestamp = @timestamp,
-        eula_signee = @signee
-    `).run({ timestamp, signee: cleanSignee });
-    return { success: true, timestamp, signee: cleanSignee };
+        eula_signee = @signee,
+        eula_reg_number = @regNumber
+    `).run({ timestamp, signee: cleanSignee, regNumber: cleanReg });
+
+    return { accepted: true, success: true, timestamp, signee: cleanSignee, regNumber: cleanReg };
   }
 };
 
-// ── Comprehensive First-Run Clinical Demo Seeder Suite ────────────────────
-try {
-  const { seedDatabase } = require('./seeds.js');
-  seedDatabase(db, {
-    userDataPath,
-    assetsPath: path.join(__dirname, '../../assets/sample_papers')
-  });
-} catch (seedErr) {
-  console.warn('[DB] Seeding routine error:', seedErr);
-}
+// ── Domain: Full Clinical Database Backup & Restore ────────────────────────
+const clinicalBackup = {
+  exportAll() {
+    return {
+      format: 'SoloPT-Clinical-Backup',
+      version: '1.1',
+      exportedAt: new Date().toISOString(),
+      data: {
+        patients: db.prepare('SELECT * FROM patients ORDER BY id ASC').all(),
+        appointments: db.prepare('SELECT * FROM appointments ORDER BY id ASC').all(),
+        clinical_notes: db.prepare('SELECT * FROM clinical_notes ORDER BY id ASC').all(),
+        notes: db.prepare('SELECT * FROM notes ORDER BY id ASC').all(),
+        addendums: db.prepare('SELECT * FROM addendums ORDER BY id ASC').all(),
+        pt_programs: db.prepare('SELECT * FROM pt_programs ORDER BY id ASC').all(),
+        invoices: db.prepare('SELECT * FROM invoices ORDER BY id ASC').all(),
+        invoice_items: db.prepare('SELECT * FROM invoice_items ORDER BY id ASC').all(),
+        clinic_settings: db.prepare('SELECT key, value FROM clinic_settings').all(),
+        eula_settings: db.prepare('SELECT id, eula_accepted, eula_accepted_timestamp, eula_signee, eula_reg_number FROM settings WHERE id = 1').get() || null,
+      }
+    };
+  },
+
+  importAll(parsed) {
+    if (!parsed || parsed.format !== 'SoloPT-Clinical-Backup' || !parsed.data || typeof parsed.data !== 'object') {
+      throw new Error('Invalid backup file format. Expected a SoloPT-Clinical-Backup JSON archive.');
+    }
+
+    const d = parsed.data;
+    const counts = {
+      patients: 0,
+      appointments: 0,
+      clinical_notes: 0,
+      notes: 0,
+      addendums: 0,
+      pt_programs: 0,
+      invoices: 0,
+      invoice_items: 0,
+      clinic_settings: 0
+    };
+
+    const tx = db.transaction(() => {
+      if (Array.isArray(d.patients)) {
+        const stmt = db.prepare(`
+          INSERT OR IGNORE INTO patients (id, first_name, last_name, dob, phone, email, address, emergency_contact, notes, primary_diagnosis, national_id, created_at, updated_at, deleted_at)
+          VALUES (@id, @first_name, @last_name, @dob, @phone, @email, @address, @emergency_contact, @notes, @primary_diagnosis, @national_id, @created_at, @updated_at, @deleted_at)
+        `);
+        for (const row of d.patients) {
+          const info = stmt.run({
+            id: row.id,
+            first_name: row.first_name || '',
+            last_name: row.last_name || '',
+            dob: row.dob || null,
+            phone: row.phone || null,
+            email: row.email || null,
+            address: row.address || null,
+            emergency_contact: row.emergency_contact || null,
+            notes: row.notes || null,
+            primary_diagnosis: row.primary_diagnosis || null,
+            national_id: row.national_id || null,
+            created_at: row.created_at || new Date().toISOString(),
+            updated_at: row.updated_at || new Date().toISOString(),
+            deleted_at: row.deleted_at || null
+          });
+          counts.patients += info.changes;
+        }
+      }
+
+      if (Array.isArray(d.appointments)) {
+        const stmt = db.prepare(`
+          INSERT OR IGNORE INTO appointments (id, patient_id, scheduled_at, duration_min, type, status, room, therapist, notes, created_at, updated_at, is_clinical)
+          VALUES (@id, @patient_id, @scheduled_at, @duration_min, @type, @status, @room, @therapist, @notes, @created_at, @updated_at, @is_clinical)
+        `);
+        for (const row of d.appointments) {
+          const info = stmt.run({
+            id: row.id,
+            patient_id: row.patient_id ?? null,
+            scheduled_at: row.scheduled_at,
+            duration_min: row.duration_min ?? 60,
+            type: row.type || 'Initial Assessment',
+            status: row.status || 'scheduled',
+            room: row.room || null,
+            therapist: row.therapist || null,
+            notes: row.notes || null,
+            created_at: row.created_at || new Date().toISOString(),
+            updated_at: row.updated_at || new Date().toISOString(),
+            is_clinical: row.is_clinical ?? 1
+          });
+          counts.appointments += info.changes;
+        }
+      }
+
+      if (Array.isArray(d.clinical_notes)) {
+        const stmt = db.prepare(`
+          INSERT OR IGNORE INTO clinical_notes (id, patient_id, appointment_id, subjective, objective, assessment, plan, created_at, updated_at)
+          VALUES (@id, @patient_id, @appointment_id, @subjective, @objective, @assessment, @plan, @created_at, @updated_at)
+        `);
+        for (const row of d.clinical_notes) {
+          const info = stmt.run({
+            id: row.id,
+            patient_id: row.patient_id,
+            appointment_id: row.appointment_id ?? null,
+            subjective: row.subjective || null,
+            objective: row.objective || null,
+            assessment: row.assessment || null,
+            plan: row.plan || null,
+            created_at: row.created_at || new Date().toISOString(),
+            updated_at: row.updated_at || new Date().toISOString()
+          });
+          counts.clinical_notes += info.changes;
+        }
+      }
+
+      if (Array.isArray(d.notes)) {
+        const stmt = db.prepare(`
+          INSERT OR IGNORE INTO notes (id, patient_id, content, created_at, updated_at, is_locked)
+          VALUES (@id, @patient_id, @content, @created_at, @updated_at, @is_locked)
+        `);
+        for (const row of d.notes) {
+          const info = stmt.run({
+            id: row.id,
+            patient_id: row.patient_id,
+            content: row.content || '',
+            created_at: row.created_at || new Date().toISOString(),
+            updated_at: row.updated_at || new Date().toISOString(),
+            is_locked: row.is_locked ?? 0
+          });
+          counts.notes += info.changes;
+        }
+      }
+
+      if (Array.isArray(d.addendums)) {
+        const stmt = db.prepare(`
+          INSERT OR IGNORE INTO addendums (id, note_id, content, timestamp)
+          VALUES (@id, @note_id, @content, @timestamp)
+        `);
+        for (const row of d.addendums) {
+          const info = stmt.run({
+            id: row.id,
+            note_id: row.note_id,
+            content: row.content || '',
+            timestamp: row.timestamp || new Date().toISOString()
+          });
+          counts.addendums += info.changes;
+        }
+      }
+
+      if (Array.isArray(d.pt_programs)) {
+        const stmt = db.prepare(`
+          INSERT OR IGNORE INTO pt_programs (id, patient_id, title, duration_weeks, schedule_json, created_at)
+          VALUES (@id, @patient_id, @title, @duration_weeks, @schedule_json, @created_at)
+        `);
+        for (const row of d.pt_programs) {
+          const info = stmt.run({
+            id: row.id,
+            patient_id: row.patient_id ?? null,
+            title: row.title || 'Rehab Program',
+            duration_weeks: row.duration_weeks ?? 4,
+            schedule_json: row.schedule_json || '{}',
+            created_at: row.created_at || new Date().toISOString()
+          });
+          counts.pt_programs += info.changes;
+        }
+      }
+
+      if (Array.isArray(d.invoices)) {
+        const stmt = db.prepare(`
+          INSERT OR IGNORE INTO invoices (id, invoice_number, patient_id, issue_date, due_date, status, subtotal, tax_rate, tax_amount, total, payment_method, notes, created_at, updated_at)
+          VALUES (@id, @invoice_number, @patient_id, @issue_date, @due_date, @status, @subtotal, @tax_rate, @tax_amount, @total, @payment_method, @notes, @created_at, @updated_at)
+        `);
+        for (const row of d.invoices) {
+          const info = stmt.run({
+            id: row.id,
+            invoice_number: row.invoice_number,
+            patient_id: row.patient_id,
+            issue_date: row.issue_date,
+            due_date: row.due_date,
+            status: row.status || 'Pending',
+            subtotal: row.subtotal ?? 0,
+            tax_rate: row.tax_rate ?? 0,
+            tax_amount: row.tax_amount ?? 0,
+            total: row.total ?? 0,
+            payment_method: row.payment_method || 'Credit/Debit Card',
+            notes: row.notes || null,
+            created_at: row.created_at || new Date().toISOString(),
+            updated_at: row.updated_at || new Date().toISOString()
+          });
+          counts.invoices += info.changes;
+        }
+      }
+
+      if (Array.isArray(d.invoice_items)) {
+        const stmt = db.prepare(`
+          INSERT OR IGNORE INTO invoice_items (id, invoice_id, description, quantity, unit_price, total)
+          VALUES (@id, @invoice_id, @description, @quantity, @unit_price, @total)
+        `);
+        for (const row of d.invoice_items) {
+          const info = stmt.run({
+            id: row.id,
+            invoice_id: row.invoice_id,
+            description: row.description || '',
+            quantity: row.quantity ?? 1,
+            unit_price: row.unit_price ?? 0,
+            total: row.total ?? 0
+          });
+          counts.invoice_items += info.changes;
+        }
+      }
+
+      if (Array.isArray(d.clinic_settings)) {
+        const stmt = db.prepare(`INSERT OR REPLACE INTO clinic_settings (key, value) VALUES (@key, @value)`);
+        for (const row of d.clinic_settings) {
+          if (row && row.key) {
+            stmt.run({ key: String(row.key), value: String(row.value ?? '') });
+            counts.clinic_settings++;
+          }
+        }
+      }
+
+      if (d.eula_settings && d.eula_settings.eula_accepted) {
+        const cur = db.prepare('SELECT eula_accepted FROM settings WHERE id = 1').get();
+        if (!cur || !cur.eula_accepted) {
+          db.prepare(`
+            INSERT INTO settings (id, eula_accepted, eula_accepted_timestamp, eula_signee, eula_reg_number)
+            VALUES (1, 1, @ts, @signee, @reg)
+            ON CONFLICT(id) DO UPDATE SET
+              eula_accepted = 1,
+              eula_accepted_timestamp = @ts,
+              eula_signee = @signee,
+              eula_reg_number = @reg
+          `).run({
+            ts: d.eula_settings.eula_accepted_timestamp || new Date().toISOString(),
+            signee: d.eula_settings.eula_signee || 'Licensed Clinician',
+            reg: d.eula_settings.eula_reg_number || null
+          });
+        }
+      }
+    });
+
+    tx();
+    return counts;
+  }
+};
+
+// ── Clean-Slate Initial Installation ──────────────────────────────────────
+// Fresh installations start with an empty patient, diary, notes, invoice, and
+// research PDF workspace while preserving all system Smart Phrases, Outcome
+// Measures, Exercise Library movements, and Periodized Rehab Protocols.
+console.log('[DB] Clean-slate clinical workspace initialized (no demo patients or sample PDFs seeded).');
 
 // ── Low-level helpers (kept for backward-compat with db:run/get/all IPC) ──
 module.exports = {
@@ -1798,6 +2046,7 @@ module.exports = {
   exercises: rehab,
   settings,
   eula,
+  clinicalBackup,
   invoices,
   researchPapers,
   seeds: require('./seeds.js'),

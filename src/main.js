@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -22,6 +22,7 @@ function escapeHtml(str) {
 const db = require('./db/database.js');
 const { parsePdfBuffer } = require('./pdfImporter.js');
 const { extractPaperMetadata } = require('./researchParser.js');
+const { MEDICAL_DICTIONARY } = require('./data/medicalDictionary.js');
 
 // ── Window ──────────────────────────────────────────────────────────────────
 let mainWindow = null;
@@ -43,7 +44,72 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      spellcheck: true,
     },
+  });
+
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const template = [];
+
+    if (params.misspelledWord) {
+      if (Array.isArray(params.dictionarySuggestions) && params.dictionarySuggestions.length > 0) {
+        for (const suggestion of params.dictionarySuggestions.slice(0, 6)) {
+          template.push({
+            label: suggestion,
+            click: () => {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.replaceMisspelling(suggestion);
+              }
+            },
+          });
+        }
+      } else {
+        template.push({ label: 'No spelling suggestions', enabled: false });
+      }
+
+      template.push({ type: 'separator' });
+      template.push({
+        label: `Add "${params.misspelledWord}" to Dictionary`,
+        click: () => {
+          const word = (params.misspelledWord || '').trim();
+          if (!word) return;
+          try {
+            mainWindow.webContents.session.addWordToSpellCheckerDictionary(word);
+            const raw = db.settings.get('custom_dictionary_words');
+            let words = [];
+            try {
+              words = raw ? JSON.parse(raw) : [];
+              if (!Array.isArray(words)) words = [];
+            } catch (_) {
+              words = [];
+            }
+            if (!words.includes(word)) {
+              words.push(word);
+              db.settings.set('custom_dictionary_words', JSON.stringify(words));
+            }
+          } catch (err) {
+            console.warn('[Spellcheck] Failed to add custom word:', err.message);
+          }
+        },
+      });
+    }
+
+    if (params.isEditable || params.selectionText) {
+      if (template.length > 0) template.push({ type: 'separator' });
+      if (params.isEditable) {
+        template.push({ role: 'cut', enabled: params.editFlags.canCut });
+      }
+      template.push({ role: 'copy', enabled: params.editFlags.canCopy });
+      if (params.isEditable) {
+        template.push({ role: 'paste', enabled: params.editFlags.canPaste });
+        template.push({ type: 'separator' });
+        template.push({ role: 'selectAll', enabled: params.editFlags.canSelectAll });
+      }
+    }
+
+    if (template.length > 0) {
+      Menu.buildFromTemplate(template).popup({ window: mainWindow });
+    }
   });
 
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
@@ -643,7 +709,9 @@ ipcMain.handle('legal:downloadSignedDeclaration', async () => {
   const eulaStatus = db.eula.getStatus();
   const clinicSettings = db.settings.getAll ? db.settings.getAll() : {};
 
-  const signeeName = (eulaStatus && eulaStatus.signee) ? eulaStatus.signee : (clinicSettings.practitioner_name || 'Licensed Clinician');
+  const signeeName = (eulaStatus && eulaStatus.signee)
+    ? (eulaStatus.regNumber ? `${eulaStatus.signee} (Reg: ${eulaStatus.regNumber})` : eulaStatus.signee)
+    : (clinicSettings.practitioner_name || 'Licensed Clinician');
   const clinicName = clinicSettings.clinic_name || 'SoloPT';
   const clinicAddress = clinicSettings.clinic_address || '';
   const clinicPhone = clinicSettings.clinic_phone || '';
@@ -1175,11 +1243,107 @@ ipcMain.handle('research:showInFolder', (_e, filePath) => {
   shell.showItemInFolder(filePath);
 });
 
+// ── Full Clinical Database Backup & Restore ───────────────────────────────
+ipcMain.handle('clinicalBackup:export', async () => {
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const saveResult = await dialog.showSaveDialog(mainWindow, {
+    title: 'Export Full Clinical Records Backup',
+    defaultPath: `SoloPT-Clinical-Backup-${dateStr}.json`,
+    filters: [
+      { name: 'JSON Backup (*.json)', extensions: ['json'] }
+    ]
+  });
+  if (saveResult.canceled || !saveResult.filePath) {
+    return { success: false, canceled: true };
+  }
+  const data = db.clinicalBackup.exportAll();
+  fs.writeFileSync(saveResult.filePath, JSON.stringify(data, null, 2), 'utf8');
+  return {
+    success: true,
+    filePath: saveResult.filePath,
+    counts: {
+      patients: data.data.patients.length,
+      appointments: data.data.appointments.length,
+      notes: data.data.notes.length + data.data.clinical_notes.length,
+      invoices: data.data.invoices.length
+    }
+  };
+});
+
+ipcMain.handle('clinicalBackup:import', async () => {
+  const openResult = await dialog.showOpenDialog(mainWindow, {
+    title: 'Import & Restore Full Clinical Backup',
+    filters: [
+      { name: 'JSON Backup (*.json)', extensions: ['json'] }
+    ],
+    properties: ['openFile']
+  });
+  if (openResult.canceled || !openResult.filePaths.length) {
+    return { success: false, canceled: true };
+  }
+  const raw = fs.readFileSync(openResult.filePaths[0], 'utf8');
+  const parsed = JSON.parse(raw);
+  const counts = db.clinicalBackup.importAll(parsed);
+  return { success: true, counts };
+});
+
+// ── Native UK / US Medical Spellchecker ────────────────────────────────────
+function initSpellchecker(ses) {
+  if (!ses) return;
+  try {
+    const savedLang = db.settings.get('spellcheck_language');
+    const lang = savedLang === 'en-US' ? 'en-US' : 'en-GB';
+    ses.setSpellCheckerLanguages([lang]);
+
+    for (const term of MEDICAL_DICTIONARY) {
+      try {
+        ses.addWordToSpellCheckerDictionary(term);
+      } catch (_) {}
+    }
+
+    const rawCustom = db.settings.get('custom_dictionary_words');
+    if (rawCustom) {
+      try {
+        const customWords = JSON.parse(rawCustom);
+        if (Array.isArray(customWords)) {
+          for (const word of customWords) {
+            if (typeof word === 'string' && word.trim()) {
+              try {
+                ses.addWordToSpellCheckerDictionary(word.trim());
+              } catch (_) {}
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    console.log(`[Spellcheck] Initialized (${lang}) with ${MEDICAL_DICTIONARY.length} medical terms.`);
+  } catch (err) {
+    console.warn('[Spellcheck] Initialization warning:', err.message);
+  }
+}
+
+ipcMain.handle('spellcheck:get-language', () => {
+  const saved = db.settings.get('spellcheck_language');
+  return saved === 'en-US' ? 'en-US' : 'en-GB';
+});
+
+ipcMain.handle('spellcheck:set-language', (_e, lang) => {
+  const normalized = lang === 'en-US' ? 'en-US' : 'en-GB';
+  try {
+    session.defaultSession.setSpellCheckerLanguages([normalized]);
+    db.settings.set('spellcheck_language', normalized);
+    return { success: true, language: normalized };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 // APP LIFECYCLE
 // ═══════════════════════════════════════════════════════════════════════════
 
 app.whenReady().then(() => {
+  initSpellchecker(session.defaultSession);
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

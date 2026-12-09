@@ -940,6 +940,7 @@ function initExcelTables(container, optionalTextarea) {
   tables.forEach(table => {
     // 1. Column Resizers
     table.querySelectorAll('.col-resizer').forEach(resizer => {
+      resizer.contentEditable = 'false';
       if (resizer._resizerWired) return;
       resizer._resizerWired = true;
 
@@ -948,13 +949,25 @@ function initExcelTables(container, optionalTextarea) {
         e.stopPropagation();
         const th = resizer.parentElement;
         if (!th) return;
+
+        // Snapshot all column widths in px so table-layout: fixed resizes smoothly without jumping
+        const headerRow = th.parentElement;
+        if (headerRow) {
+          Array.from(headerRow.children).forEach(cell => {
+            if (!cell.style.width || cell.style.width.includes('%')) {
+              cell.style.width = `${Math.max(40, cell.offsetWidth)}px`;
+            }
+          });
+        }
+        table.style.tableLayout = 'fixed';
+
         const startX = e.clientX;
         const startWidth = th.offsetWidth;
         document.body.style.cursor = 'col-resize';
         document.body.style.userSelect = 'none';
 
         function onMouseMove(moveEvent) {
-          const newWidth = Math.max(35, startWidth + (moveEvent.clientX - startX));
+          const newWidth = Math.max(40, startWidth + (moveEvent.clientX - startX));
           th.style.width = `${newWidth}px`;
         }
 
@@ -963,6 +976,9 @@ function initExcelTables(container, optionalTextarea) {
           document.body.style.userSelect = '';
           document.removeEventListener('mousemove', onMouseMove);
           document.removeEventListener('mouseup', onMouseUp);
+          if (optionalTextarea) {
+            syncPreviewValuesToTextarea(container, optionalTextarea);
+          }
         }
 
         document.addEventListener('mousemove', onMouseMove);
@@ -1192,6 +1208,24 @@ function initExcelTables(container, optionalTextarea) {
           else if (sum >= 16) { label = 'Very High (16-32)'; cls = 'risk-pill risk-high'; }
           sevTarget.textContent = label;
           sevTarget.className = `excel-severity ${cls}`;
+        } else if (type === 'bands') {
+          const g = sevTarget.dataset.severityGroup || tableGroup;
+          const inputs = g
+            ? Array.from(table.querySelectorAll(`.excel-input[data-group="${g}"]`))
+            : Array.from(table.querySelectorAll('.excel-input[data-group]'));
+          const sum = inputs.reduce((acc, el) => acc + (parseFloat(el.value) || 0), 0);
+          const val = sevTarget.dataset.severityMode === 'avg' && inputs.length ? (sum / inputs.length) : sum;
+          try {
+            const bands = JSON.parse(sevTarget.dataset.severityBands || '[]');
+            let matched = bands[bands.length - 1];
+            for (const b of bands) {
+              if (val <= b.max) { matched = b; break; }
+            }
+            if (matched) {
+              sevTarget.textContent = matched.label;
+              sevTarget.className = `excel-severity risk-pill ${matched.cls || 'risk-neutral'}`;
+            }
+          } catch (_) {}
         }
       });
 
@@ -1264,11 +1298,13 @@ function attachTableControls(table, container, optionalTextarea) {
     const ths = headerRow.querySelectorAll('th');
     ths.forEach((th, colIdx) => {
       // Ensure resizer exists
-      if (!th.querySelector('.col-resizer')) {
-        const resizer = document.createElement('div');
+      let resizer = th.querySelector('.col-resizer');
+      if (!resizer) {
+        resizer = document.createElement('div');
         resizer.className = 'col-resizer';
         th.appendChild(resizer);
       }
+      resizer.contentEditable = 'false';
 
       // Ensure th-text exists
       if (!th.querySelector('.th-text')) {
@@ -1294,26 +1330,29 @@ function attachTableControls(table, container, optionalTextarea) {
         `;
         th.appendChild(colActions);
       }
+      colActions.contentEditable = 'false';
 
-      // Wire col-add
+      // Wire col-add (compute current index dynamically so shifted columns stay accurate)
       const btnAdd = colActions.querySelector('.btn-col-add');
       if (btnAdd && !btnAdd._wired) {
         btnAdd._wired = true;
         btnAdd.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          addColumnToTable(table, colIdx, container, optionalTextarea);
+          const currentIdx = Array.from(th.parentElement.children).indexOf(th);
+          addColumnToTable(table, currentIdx, container, optionalTextarea);
         });
       }
 
-      // Wire col-del
+      // Wire col-del (compute current index dynamically)
       const btnDel = colActions.querySelector('.btn-col-del');
       if (btnDel && !btnDel._wired) {
         btnDel._wired = true;
         btnDel.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          deleteColumnFromTable(table, colIdx, container, optionalTextarea);
+          const currentIdx = Array.from(th.parentElement.children).indexOf(th);
+          deleteColumnFromTable(table, currentIdx, container, optionalTextarea);
         });
       }
     });
@@ -1338,6 +1377,7 @@ function attachTableControls(table, container, optionalTextarea) {
       `;
       firstTd.prepend(flank);
     }
+    flank.contentEditable = 'false';
 
     const btnAdd = flank.querySelector('.btn-row-add');
     if (btnAdd && !btnAdd._wired) {
@@ -1477,7 +1517,20 @@ function deleteColumnFromTable(table, colIdx, container, optionalTextarea) {
 
 function syncPreviewValuesToTextarea(previewPane, textarea) {
   if (!previewPane || !textarea) return;
-  const renderedInputs = previewPane.querySelectorAll('.excel-input');
+  const root = previewPane.classList?.contains('excel-table')
+    ? (previewPane.closest('.rich-editor, #sp-preview-pane, #note-preview-pane') || previewPane)
+    : previewPane;
+
+  root.querySelectorAll('.excel-input').forEach(inp => {
+    inp.setAttribute('value', inp.value);
+  });
+
+  if (root.isContentEditable || /<[a-z][\s\S]*>/i.test(textarea.value || '')) {
+    textarea.value = root.innerHTML;
+    return;
+  }
+
+  const renderedInputs = root.querySelectorAll('.excel-input');
   if (!renderedInputs.length) return;
 
   let val = textarea.value;
@@ -1922,7 +1975,7 @@ function insertAtCursor(snippet) {
       sel.removeAllRanges();
       sel.addRange(range);
     }
-    initExcelTables(editor);
+    initExcelTables(editor, $('sp-content-input'));
     return;
   }
 
@@ -2795,7 +2848,7 @@ function selectSmartPhrase(id) {
   const spEditor = $('sp-content-editor');
   if (spEditor) {
     spEditor.innerHTML = sp.content || '';
-    initExcelTables(spEditor);
+    initExcelTables(spEditor, $('sp-content-input'));
   }
   if ($('sp-content-input')) $('sp-content-input').value = sp.content || '';
   if ($('sp-category-input')) $('sp-category-input').value = sp.category || 'general';
@@ -3115,7 +3168,7 @@ function insertInSpEditor(snippet) {
       sel.removeAllRanges();
       sel.addRange(range);
     }
-    initExcelTables(editor);
+    initExcelTables(editor, $('sp-content-input'));
     return;
   }
 
@@ -5283,12 +5336,38 @@ async function loadSettingsGeneralPreferences() {
       const eulaStatus = await window.api.eula.getStatus();
       updateEulaStatusCard(eulaStatus);
     }
+
+    // Clinical Spellcheck Language in Settings
+    if ($('set-spellcheck-language') && window.api?.spellcheck) {
+      const lang = await window.api.spellcheck.getLanguage();
+      $('set-spellcheck-language').value = lang === 'en-US' ? 'en-US' : 'en-GB';
+    }
   } catch (err) {
     console.warn('[Settings] Failed to load preferences from SQLite:', err);
   }
 }
 
 function initSettingsView() {
+  // Clinical Spellcheck Language live switcher
+  const selSpellcheckLang = $('set-spellcheck-language');
+  if (selSpellcheckLang) {
+    selSpellcheckLang.onchange = async () => {
+      try {
+        const res = await window.api?.spellcheck?.setLanguage(selSpellcheckLang.value);
+        if (res && res.success) {
+          const fb = $('set-spellcheck-feedback');
+          if (fb) {
+            fb.textContent = `Active: ${res.language === 'en-US' ? 'US English (en-US)' : 'UK English (en-GB)'}`;
+            fb.classList.remove('hidden');
+            setTimeout(() => fb.classList.add('hidden'), 3000);
+          }
+        }
+      } catch (err) {
+        console.warn('[Settings] Failed to update spellcheck language:', err);
+      }
+    };
+  }
+
   // Custom Clinic Logo Management (Settings > Clinic Profile)
   const btnUploadLogo = $('btn-upload-clinic-logo');
   if (btnUploadLogo) {
@@ -5526,8 +5605,13 @@ function initSettingsView() {
 // ═══════════════════════════════════════════════════════════════════════════
 
 const modalEula         = $('modal-eula-gateway');
+const eulaTextContent   = $('eula-text-content');
+const eulaScrollStatus  = $('eula-scroll-status');
+const eulaScrollText    = $('eula-scroll-status-text');
+const eulaScrollBadge   = $('eula-scroll-badge');
 const eulaCheckAccept   = $('eula-check-accept');
 const eulaInputSignee   = $('eula-input-signee');
+const eulaInputReg      = $('eula-input-reg');
 const btnEulaConfirm    = $('btn-eula-confirm');
 const btnEulaClose      = $('btn-eula-close');
 const btnEulaDismissRev = $('btn-eula-dismiss-review');
@@ -5536,16 +5620,47 @@ const eulaReviewFooter  = $('eula-gateway-review-footer');
 const eulaReviewMeta    = $('eula-review-meta');
 const btnReopenEula     = $('btn-reopen-eula');
 
+let eulaScrolledToBottom = false;
+
+function unlockEulaSignatureFields() {
+  eulaScrolledToBottom = true;
+  if (eulaCheckAccept) eulaCheckAccept.disabled = false;
+  if (eulaInputSignee) eulaInputSignee.disabled = false;
+  if (eulaInputReg) eulaInputReg.disabled = false;
+  if (eulaScrollStatus) {
+    eulaScrollStatus.className = 'flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-[11px] font-medium text-emerald-800 dark:text-emerald-300';
+  }
+  if (eulaScrollText) eulaScrollText.textContent = 'Agreement reviewed — digital signature unlocked.';
+  if (eulaScrollBadge) {
+    eulaScrollBadge.textContent = 'Unlocked';
+    eulaScrollBadge.className = 'px-2 py-0.5 rounded bg-emerald-200/70 dark:bg-emerald-500/20 font-semibold shrink-0';
+  }
+  updateEulaConfirmButton();
+}
+
+function checkEulaScrollPosition() {
+  if (!eulaTextContent || eulaScrolledToBottom) return;
+  const { scrollTop, scrollHeight, clientHeight } = eulaTextContent;
+  if (scrollHeight <= clientHeight + 12 || scrollTop + clientHeight >= scrollHeight - 16) {
+    unlockEulaSignatureFields();
+  }
+}
+
+eulaTextContent?.addEventListener('scroll', checkEulaScrollPosition);
+
 function updateEulaStatusCard(status) {
   const badge = $('set-eula-badge');
   const signeeEl = $('set-eula-signee');
   const dateEl = $('set-eula-date');
   if (status && status.accepted) {
     if (badge) {
-      badge.textContent = 'Accepted';
+      badge.textContent = 'Signed & Active';
       badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/30';
     }
-    if (signeeEl) signeeEl.textContent = status.signee || 'Registered Clinician';
+    const displaySignee = status.regNumber
+      ? `${status.signee || 'Registered Clinician'} (${status.regNumber})`
+      : (status.signee || 'Registered Clinician');
+    if (signeeEl) signeeEl.textContent = displaySignee;
     if (dateEl) dateEl.textContent = status.timestamp ? new Date(status.timestamp).toLocaleString() : 'Active';
   } else {
     if (badge) {
@@ -5563,7 +5678,12 @@ async function checkEulaStatusOnStartup() {
     const status = await window.api.eula.getStatus();
     updateEulaStatusCard(status);
     if (!status || !status.accepted) {
-      // First-run blocking gateway mode: unskippable
+      // First-run blocking gateway mode: non-dismissible
+      eulaScrolledToBottom = false;
+      if (eulaCheckAccept) { eulaCheckAccept.checked = false; eulaCheckAccept.disabled = true; }
+      if (eulaInputSignee) { eulaInputSignee.value = ''; eulaInputSignee.disabled = true; }
+      if (eulaInputReg) { eulaInputReg.value = ''; eulaInputReg.disabled = true; }
+      if (btnEulaConfirm) btnEulaConfirm.disabled = true;
       if (modalEula) {
         modalEula.classList.remove('hidden');
         modalEula.style.setProperty('display', 'flex', 'important');
@@ -5571,6 +5691,10 @@ async function checkEulaStatusOnStartup() {
       if (btnEulaClose) btnEulaClose.classList.add('hidden');
       if (eulaReviewFooter) eulaReviewFooter.classList.add('hidden');
       if (eulaGatewayForm) eulaGatewayForm.classList.remove('hidden');
+      if (eulaTextContent) {
+        eulaTextContent.scrollTop = 0;
+        requestAnimationFrame(checkEulaScrollPosition);
+      }
     }
   } catch (err) {
     console.error('[EULA] Failed to check status:', err);
@@ -5581,7 +5705,7 @@ function updateEulaConfirmButton() {
   if (!btnEulaConfirm) return;
   const isAccepted = !!eulaCheckAccept?.checked;
   const hasSignee = (eulaInputSignee?.value || '').trim().length > 0;
-  btnEulaConfirm.disabled = !(isAccepted && hasSignee);
+  btnEulaConfirm.disabled = !(eulaScrolledToBottom && isAccepted && hasSignee);
 }
 
 eulaCheckAccept?.addEventListener('change', updateEulaConfirmButton);
@@ -5589,18 +5713,19 @@ eulaInputSignee?.addEventListener('input', updateEulaConfirmButton);
 
 btnEulaConfirm?.addEventListener('click', async () => {
   const signee = (eulaInputSignee?.value || '').trim();
-  if (!eulaCheckAccept?.checked || !signee) return;
+  const regNumber = (eulaInputReg?.value || '').trim();
+  if (!eulaScrolledToBottom || !eulaCheckAccept?.checked || !signee) return;
   try {
     btnEulaConfirm.disabled = true;
     btnEulaConfirm.textContent = 'Recording Digital Signature…';
-    const status = await window.api.eula.accept(signee);
+    const status = await window.api.eula.accept({ signee, regNumber });
     modalEula?.classList.add('hidden');
     modalEula?.style.setProperty('display', 'none', 'important');
     updateEulaStatusCard(status);
   } catch (err) {
     alert('Failed to record EULA acceptance: ' + err.message);
     btnEulaConfirm.disabled = false;
-    btnEulaConfirm.textContent = 'Sign & Continue →';
+    btnEulaConfirm.textContent = 'Sign & Accept Declaration';
   }
 });
 
@@ -5660,7 +5785,53 @@ btnDownloadSignedDec?.addEventListener('click', async () => {
   }
 });
 
-// ── Universal Offline Data Backups (Exercises, Research, Smart Phrases) ──────
+// ── Universal Offline Data Backups (Clinical DB, Exercises, Research, Smart Phrases) ──────
+$('btn-export-clinical-backup')?.addEventListener('click', async () => {
+  try {
+    const res = await window.api?.clinicalBackup?.export();
+    if (!res || res.canceled) return;
+    if (res.success) {
+      const c = res.counts || {};
+      const fb = $('backup-clinical-feedback');
+      if (fb) {
+        fb.textContent = 'Exported';
+        fb.classList.remove('hidden');
+        setTimeout(() => fb.classList.add('hidden'), 3500);
+      }
+      alert(`Full Clinical Backup exported successfully!\nPatients: ${c.patients || 0} | Diary: ${c.appointments || 0} | Notes: ${c.notes || 0} | Invoices: ${c.invoices || 0}\nSaved to: ${res.filePath}`);
+    }
+  } catch (err) {
+    alert('Failed to export full clinical backup: ' + (err.message || err));
+  }
+});
+
+$('btn-import-clinical-backup')?.addEventListener('click', async () => {
+  try {
+    const res = await window.api?.clinicalBackup?.import();
+    if (!res || res.canceled) return;
+    if (res.success) {
+      const c = res.counts || {};
+      const fb = $('backup-clinical-feedback');
+      if (fb) {
+        fb.textContent = 'Restored';
+        fb.classList.remove('hidden');
+        setTimeout(() => fb.classList.add('hidden'), 3500);
+      }
+      alert(
+        `Full Clinical Backup restored successfully!\n` +
+        `Patients: ${c.patients || 0} | Diary Appointments: ${c.appointments || 0}\n` +
+        `SOAP/Clinical Notes: ${(c.notes || 0) + (c.clinical_notes || 0)} | Invoices: ${c.invoices || 0}`
+      );
+      if (typeof loadPatientsList === 'function') await loadPatientsList();
+      if (typeof loadSettingsGeneralPreferences === 'function') await loadSettingsGeneralPreferences();
+      if (typeof loadInvoicesList === 'function') await loadInvoicesList();
+      if (window.Diary?.refresh) window.Diary.refresh();
+    }
+  } catch (err) {
+    alert('Failed to restore full clinical backup: ' + (err.message || err));
+  }
+});
+
 $('btn-export-exercises-backup')?.addEventListener('click', async () => {
   try {
     const res = await window.api.rehab.exportBackup();
@@ -5848,17 +6019,7 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  // 5. Table insertion actions
-  if (target.id === 'sp-insert-table') {
-    e.preventDefault();
-    if (typeof insertInSpEditor === 'function') insertInSpEditor(STARTER_TABLE_HTML);
-    return;
-  }
-  if (target.id === 'btn-insert-table') {
-    e.preventDefault();
-    if (typeof insertAtCursor === 'function') insertAtCursor(STARTER_TABLE_HTML);
-    return;
-  }
+  // 5. Table insertion actions are wired directly on #sp-insert-table and #btn-insert-table
 });
 
 // Initialise Invoicing, Exercise Library Hub and Settings View, then enforce initial strict view isolation

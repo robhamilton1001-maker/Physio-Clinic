@@ -1662,6 +1662,30 @@
           </div>
         </div>
 
+        <!-- 4b. Clinical Spellcheck Language -->
+        <div class="settings-card space-y-3">
+          <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+            <div>
+              <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Clinical Spellcheck Language</h2>
+              <p class="text-xs text-slate-400 dark:text-slate-500">Native UK/US medical spellchecker with 3,100+ pre-loaded anatomical, MSK &amp; pharmacological terms.</p>
+            </div>
+            <span id="set-spellcheck-feedback" class="hidden text-xs font-medium text-emerald-600 dark:text-emerald-400">Updated</span>
+          </div>
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div class="text-slate-600 dark:text-slate-400">
+              Right-click any underlined word in SOAP notes or Smart Phrases for clinical suggestions or to add custom terms to your dictionary.
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <label for="set-spellcheck-language" class="font-medium text-slate-700 dark:text-slate-300 sr-only">Spellcheck Language</label>
+              <select id="set-spellcheck-language"
+                      class="bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 font-medium">
+                <option value="en-GB">UK English (en-GB)</option>
+                <option value="en-US">US English (en-US)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
         <!-- 5. Clinical Governance & EULA Status -->
         <div class="settings-card space-y-3">
           <div class="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
@@ -1691,6 +1715,38 @@
           <div class="pb-2 border-b border-slate-100 dark:border-slate-800">
             <h2 class="text-sm font-semibold text-slate-900 dark:text-slate-100">Universal Offline Data Backups &amp; Portability</h2>
             <p class="text-xs text-slate-400 dark:text-slate-500">Export formatted offline JSON archives of your clinical resources or restore previous backups with safe, non-destructive merging.</p>
+          </div>
+
+          <!-- 0. Full Clinical Records, Patients, Notes & Diary Backup -->
+          <div class="p-4 rounded-xl bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-200/80 dark:border-indigo-500/30 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <span class="h-6 w-6 rounded-lg bg-indigo-100 dark:bg-indigo-500/20 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-center text-indigo-600 dark:text-indigo-400 shrink-0">
+                    <svg class="h-3.5 w-3.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" />
+                    </svg>
+                  </span>
+                  <span>Full Clinical Records, Patients, Notes &amp; Diary Backup</span>
+                </h3>
+                <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Complete encrypted/formatted offline archive of all patients, SOAP clinical notes, diary appointments, invoices, and clinic settings for device migration.</p>
+              </div>
+              <span id="backup-clinical-feedback" class="text-xs text-emerald-600 dark:text-emerald-400 font-medium hidden"></span>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <button id="btn-export-clinical-backup" type="button" class="btn-primary text-xs py-2 px-3.5 flex items-center gap-1.5 cursor-pointer select-none shadow-sm">
+                <svg class="h-3.5 w-3.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" />
+                </svg>
+                <span class="pointer-events-none">Export Full Clinical Backup (JSON)</span>
+              </button>
+              <button id="btn-import-clinical-backup" type="button" class="btn-ghost text-xs py-2 px-3.5 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center gap-1.5 cursor-pointer select-none">
+                <svg class="h-3.5 w-3.5 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                </svg>
+                <span class="pointer-events-none">Import &amp; Restore Backup (JSON)</span>
+              </button>
+            </div>
           </div>
 
           <!-- A. Exercise Library & Protocols -->
@@ -3737,27 +3793,40 @@
       <!-- Acceptance & Signature Form (First-run Gateway) -->
       <div id="eula-gateway-form" class="flex-none p-5 sm:p-6 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-800 space-y-4">
         
+        <!-- Scroll Gate Banner -->
+        <div id="eula-scroll-status" class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+          <span id="eula-scroll-status-text">Please scroll to the bottom of the agreement above to unlock digital signature.</span>
+          <span id="eula-scroll-badge" class="px-2 py-0.5 rounded bg-amber-200/70 dark:bg-amber-500/20 font-semibold shrink-0">Scroll Required</span>
+        </div>
+
         <!-- Checkbox -->
         <label class="flex items-start gap-3 cursor-pointer select-none">
-          <input id="eula-check-accept" type="checkbox" class="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer" />
+          <input id="eula-check-accept" type="checkbox" disabled class="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed" />
           <span class="text-xs font-semibold text-slate-800 dark:text-slate-200 leading-snug">
             I accept the Medico-Legal Terms, GDPR Data Controller responsibilities, and Software Indemnity Agreement.
           </span>
         </label>
 
         <!-- Digital Signature -->
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-          <div class="sm:col-span-2">
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+          <div class="sm:col-span-5">
             <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-              Clinician Full Name &amp; Professional Title (Digital Signature)
+              Clinician Full Name &amp; Title <span class="text-red-500">*</span>
             </label>
-            <input id="eula-input-signee" type="text" placeholder="e.g. Dr. Jane Smith, MCSP / HCPC Reg PH123456" 
-                   class="w-full text-xs px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 font-medium" />
+            <input id="eula-input-signee" type="text" disabled placeholder="e.g. Dr. Jane Smith, MCSP" 
+                   class="w-full text-xs px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 font-medium disabled:opacity-50 disabled:cursor-not-allowed" />
           </div>
-          <div class="sm:col-span-1 sm:pt-4">
+          <div class="sm:col-span-4">
+            <label class="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+              Registration # (Optional: HCPC / CSP / APTA)
+            </label>
+            <input id="eula-input-reg" type="text" disabled placeholder="e.g. PH123456" 
+                   class="w-full text-xs px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 font-mono disabled:opacity-50 disabled:cursor-not-allowed" />
+          </div>
+          <div class="sm:col-span-3">
             <button id="btn-eula-confirm" type="button" disabled
-                    class="w-full btn-primary text-xs py-2 px-4 font-semibold disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-all cursor-pointer">
-              Sign &amp; Continue →
+                    class="w-full btn-primary text-xs py-2 px-3 font-semibold disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-all cursor-pointer">
+              Sign &amp; Accept Declaration
             </button>
           </div>
         </div>

@@ -169,6 +169,18 @@ contextBridge.exposeInMainWorld('api', {
     save:   (data)     => ipcRenderer.invoke('settings:save', data),
   },
 
+  // ── Domain: Full Clinical Database Backup & Restore ───────────────────────
+  clinicalBackup: {
+    export: () => ipcRenderer.invoke('clinicalBackup:export'),
+    import: () => ipcRenderer.invoke('clinicalBackup:import'),
+  },
+
+  // ── Domain: Native UK / US Medical Spellchecker ─────────────────────────
+  spellcheck: {
+    getLanguage: ()     => ipcRenderer.invoke('spellcheck:get-language'),
+    setLanguage: (lang) => ipcRenderer.invoke('spellcheck:set-language', lang),
+  },
+
   // ── Domain: Branding & Clinic Logo Pipeline ──────────────────────────────
   branding: {
     get:         ()         => ipcRenderer.invoke('branding:get'),

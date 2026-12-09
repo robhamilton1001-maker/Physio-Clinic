@@ -559,4 +559,11 @@ const SEED_SMART_PHRASES = [
 }
 ];
 
-module.exports = { SEED_SMART_PHRASES };
+const { EXTENDED_OUTCOME_MEASURES } = require('./outcome_measures_extended');
+
+const ALL_SEED_SMART_PHRASES = [
+  ...SEED_SMART_PHRASES,
+  ...EXTENDED_OUTCOME_MEASURES,
+];
+
+module.exports = { SEED_SMART_PHRASES: ALL_SEED_SMART_PHRASES };
