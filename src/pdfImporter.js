@@ -1,7 +1,30 @@
 'use strict';
 
+if (typeof globalThis.DOMMatrix === 'undefined') {
+  try {
+    const canvas = require('@napi-rs/canvas');
+    if (canvas && canvas.DOMMatrix) {
+      globalThis.DOMMatrix = canvas.DOMMatrix;
+    }
+  } catch (_) {}
+}
+if (typeof globalThis.DOMMatrix === 'undefined') {
+  globalThis.DOMMatrix = class DOMMatrix {
+    constructor(init) {
+      this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0;
+      if (Array.isArray(init) && init.length >= 6) {
+        [this.a, this.b, this.c, this.d, this.e, this.f] = init;
+      }
+    }
+    multiply() { return new globalThis.DOMMatrix(); }
+    translate() { return new globalThis.DOMMatrix(); }
+    scale() { return new globalThis.DOMMatrix(); }
+    inverse() { return new globalThis.DOMMatrix(); }
+    transformPoint(pt = { x: 0, y: 0 }) { return pt; }
+  };
+}
+
 const path = require('path');
-const { PDFParse } = require('pdf-parse');
 
 /**
  * Escapes HTML characters for safe injection.
@@ -350,6 +373,7 @@ ${rowsHtml}${totalRowHtml}
  */
 async function parsePdfBuffer(buffer, filePath) {
   try {
+    const { PDFParse } = require('pdf-parse');
     const parser = new PDFParse({ data: buffer });
     let text = '';
     let nativeTables = [];
